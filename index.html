@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="割り勘">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
+<script src="receipt.js"></script>
 <title>伊香保温泉旅行 割り勘精算</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -52,6 +53,18 @@ button.ghost:hover{color:var(--accent)}
 .toast.show{opacity:1}
 .note{font-size:12px;color:var(--sub);margin-top:8px}
 @media (max-width:560px){.form{grid-template-columns:1fr}.hide-sm{display:none}}
+.scan{border:1.5px dashed var(--accent);border-radius:10px;padding:12px;margin-bottom:14px;background:#fffaf7}
+.scanbtn{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--accent);color:#fff;border-radius:8px;padding:11px;font-weight:700;cursor:pointer}
+.scanres{display:grid;grid-template-columns:96px 1fr;gap:12px;margin-top:12px;align-items:start}
+.scanres img{width:96px;border-radius:6px;border:1px solid var(--line)}
+.cands{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.cands button{padding:3px 10px;font-size:13px;border-radius:99px}
+.cands button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.scan select{font:inherit;font-size:14px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;width:100%}
+.scan pre{white-space:pre-wrap;font-size:11px;color:var(--sub);max-height:160px;overflow:auto;background:var(--bg);padding:8px;border-radius:6px}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.need{outline:2px solid var(--accent);outline-offset:1px}
 </style>
 </head>
 <body>
@@ -85,6 +98,21 @@ button.ghost:hover{color:var(--accent)}
 
   <section>
     <h2 id="formTitle">費用を追加</h2>
+    <div class="scan">
+      <label class="scanbtn">📷 レシートを撮影・写真から読み取る<input type="file" id="rcpt" accept="image/*" hidden></label>
+      <div id="scanStatus" class="note" style="text-align:center"></div>
+      <div class="bar" id="scanBar" style="display:none"><i></i></div>
+      <div class="scanres" id="scanRes" style="display:none">
+        <img id="rcptImg" alt="レシート">
+        <div>
+          <div class="memo">合計金額の候補（タップで切替）</div>
+          <div class="cands" id="cands"></div>
+          <div class="memo">反映先</div>
+          <select id="target"></select>
+          <details style="margin-top:8px"><summary class="memo">読み取った文字を見る</summary><pre id="ocrText"></pre></details>
+        </div>
+      </div>
+    </div>
     <form class="form" id="form">
       <label class="full">項目<input id="fName" required placeholder="例：夕食代、ガソリン代"></label>
       <label>金額（円）<input id="fAmt" type="number" min="1" step="1" inputmode="numeric" placeholder="未払いなら空欄（未定）でも可"></label>
@@ -179,7 +207,7 @@ function itemRows(items, isPaid){
       + `<td class="num">${yen(it.amount)}</td><td class="num">${per}</td>`
       + `<td class="num"><button class="ghost" data-edit="${it.id}">編集</button><button class="ghost" data-del="${it.id}">削除</button></td></tr>`;
   });
-  h += `<tr><th>合計</th>${isPaid?'<th></th>':''}<th class="num">${yen(total)}${tbd?`<div class="memo">＋未定${tbd}件</div>`:''}</th><th class="num">${yen(Math.round(total/MEMBERS.length))}</th><th></th></tr></table>`;
+  h += `<tr><th>合計</th>${isPaid?'<th></th>':''}<th class="num">${tbd&&!total?'金額未定':yen(total)}${tbd&&total?`<div class="memo">＋未定${tbd}件</div>`:''}</th><th class="num">${tbd&&!total?'—':yen(Math.round(total/MEMBERS.length))}</th><th></th></tr></table>`;
   return h;
 }
 
@@ -213,7 +241,7 @@ const fPayer = document.getElementById('fPayer'), fShare = document.getElementBy
 fPayer.innerHTML = '<option value="">未払い（まだ誰も払っていない）</option>' + MEMBERS.map(m=>`<option>${m}</option>`).join('');
 fShare.innerHTML = MEMBERS.map(m=>`<label><input type="checkbox" value="${m}" checked>${m}</label>`).join('');
 function resetForm(){
-  editingId = null; document.getElementById('form').reset();
+  editingId = null; document.getElementById('scanRes').style.display='none'; document.getElementById('scanStatus').textContent=''; fPayer.classList.remove('need'); document.getElementById('form').reset();
   fShare.querySelectorAll('input').forEach(c=>c.checked=true);
   document.getElementById('formTitle').textContent='費用を追加';
   document.getElementById('submitBtn').textContent='追加';
@@ -234,18 +262,105 @@ document.getElementById('form').addEventListener('submit', e=>{
   state.done = {}; save(); resetForm(); render();
 });
 document.getElementById('cancelBtn').onclick = resetForm;
+function startEdit(it){
+  editingId = it.id;
+  document.getElementById('fName').value = it.name; document.getElementById('fAmt').value = it.amount ?? '';
+  fPayer.value = it.payer || ''; document.getElementById('fMemo').value = it.memo || '';
+  fShare.querySelectorAll('input').forEach(c=>c.checked = it.share.includes(c.value));
+  document.getElementById('formTitle').textContent='費用を編集';
+  document.getElementById('submitBtn').textContent='更新';
+  document.getElementById('cancelBtn').style.display='';
+}
+
+// ===== レシート読み取り =====
+let ocrWorker = null, scan = null;
+function loadScript(src){ return new Promise((ok,ng)=>{ const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=ng; document.head.appendChild(s); }); }
+// 写真を縮小・白黒化・コントラスト強調して読み取りやすくする
+function prepImage(file){
+  return new Promise((ok,ng)=>{
+    const img = new Image();
+    img.onload = ()=>{
+      const max = 1800, r = Math.min(1, max/Math.max(img.width,img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width*r); c.height = Math.round(img.height*r);
+      const g = c.getContext('2d'); g.drawImage(img,0,0,c.width,c.height);
+      const d = g.getImageData(0,0,c.width,c.height), p = d.data;
+      let lo=255, hi=0; const gray = new Uint8ClampedArray(p.length/4);
+      for(let i=0;i<gray.length;i++){ const v = .299*p[i*4]+.587*p[i*4+1]+.114*p[i*4+2]; gray[i]=v; }
+      const sorted = Array.from(gray.filter((_,i)=>i%7===0)).sort((a,b)=>a-b);
+      lo = sorted[Math.floor(sorted.length*.05)]; hi = sorted[Math.floor(sorted.length*.95)];
+      const k = 255/Math.max(1,hi-lo);
+      for(let i=0;i<gray.length;i++){ const v = Math.max(0,Math.min(255,(gray[i]-lo)*k)); p[i*4]=p[i*4+1]=p[i*4+2]=v; }
+      g.putImageData(d,0,0); URL.revokeObjectURL(img.src); ok(c);
+    };
+    img.onerror = ng; img.src = URL.createObjectURL(file);
+  });
+}
+document.getElementById('rcpt').addEventListener('change', async e=>{
+  const file = e.target.files[0]; e.target.value=''; if(!file) return;
+  const st = document.getElementById('scanStatus'), bar = document.getElementById('scanBar'), fill = bar.querySelector('i');
+  document.getElementById('scanRes').style.display='none';
+  document.getElementById('rcptImg').src = URL.createObjectURL(file);
+  bar.style.display=''; fill.style.width='3%';
+  try{
+    if(!ocrWorker){
+      st.textContent = '読み取りの準備中…（初回は日本語データ約10MBを読み込みます）';
+      if(!window.Tesseract) await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+      ocrWorker = await Tesseract.createWorker('jpn+eng', 1, { logger: m=>{
+        if(m.status==='recognizing text'){ st.textContent='文字を読み取り中…'; fill.style.width = Math.round(10+m.progress*90)+'%'; }
+        else if(m.progress!=null){ fill.style.width = Math.round(m.progress*10)+'%'; }
+      }});
+    }
+    st.textContent = '文字を読み取り中…';
+    const canvas = await prepImage(file);
+    const { data:{ text } } = await ocrWorker.recognize(canvas);
+    const unpaid = state.items.filter(i=>!i.payer).map(i=>({id:i.id,name:i.name}));
+    scan = parseReceipt(text, unpaid);
+    showScan();
+  }catch(err){
+    st.textContent = '読み取りに失敗しました。通信状況を確認するか、手入力してください。';
+  }finally{ bar.style.display='none'; }
+});
+function showScan(){
+  const st = document.getElementById('scanStatus');
+  st.textContent = scan.amount ? '読み取り結果を下の入力欄に入れました。内容を確認してください。' : '合計金額を見つけられませんでした。金額は手入力してください。';
+  document.getElementById('ocrText').textContent = scan.text;
+  document.getElementById('cands').innerHTML = scan.candidates.length
+    ? scan.candidates.map(a=>`<button type="button" data-cand="${a}" class="${a===scan.amount?'on':''}">${a.toLocaleString('ja-JP')}円</button>`).join('')
+    : '<span class="memo">候補なし</span>';
+  const unpaid = state.items.filter(i=>!i.payer);
+  document.getElementById('target').innerHTML = '<option value="">新しい費用として追加</option>'
+    + unpaid.map(i=>`<option value="${i.id}">未払いの「${esc(i.name)}」に反映</option>`).join('');
+  document.getElementById('target').value = scan.target || '';
+  document.getElementById('scanRes').style.display='';
+  applyScan();
+}
+function applyScan(){
+  const tid = document.getElementById('target').value;
+  if(tid){ startEdit(state.items.find(i=>i.id==tid)); }
+  else { resetFormKeepScan(); document.getElementById('fName').value = scan.name; }
+  document.getElementById('fAmt').value = scan.amount ?? '';
+  const memo = document.getElementById('fMemo');
+  memo.value = [memo.value, scan.memo].filter(Boolean).join(' / ');
+  fPayer.value = ''; fPayer.classList.add('need');
+  toast('立て替えた人を選んで、内容を確認してください');
+}
+function resetFormKeepScan(){
+  editingId = null; document.getElementById('form').reset();
+  fShare.querySelectorAll('input').forEach(c=>c.checked=true);
+  document.getElementById('formTitle').textContent='費用を追加';
+  document.getElementById('submitBtn').textContent='追加';
+  document.getElementById('cancelBtn').style.display='';
+}
+document.getElementById('target').addEventListener('change', applyScan);
+fPayer.addEventListener('change', ()=>fPayer.classList.remove('need'));
+document.getElementById('cands').addEventListener('click', e=>{
+  const a = e.target.dataset.cand; if(!a) return;
+  scan.amount = +a; document.getElementById('fAmt').value = a;
+  document.querySelectorAll('#cands button').forEach(b=>b.classList.toggle('on', b.dataset.cand===a));
+});
 document.addEventListener('click', e=>{
   const ed = e.target.dataset.edit, del = e.target.dataset.del;
-  if(ed){
-    const it = state.items.find(i=>i.id==ed); editingId = it.id;
-    document.getElementById('fName').value = it.name; document.getElementById('fAmt').value = it.amount ?? '';
-    fPayer.value = it.payer || ''; document.getElementById('fMemo').value = it.memo || '';
-    fShare.querySelectorAll('input').forEach(c=>c.checked = it.share.includes(c.value));
-    document.getElementById('formTitle').textContent='費用を編集';
-    document.getElementById('submitBtn').textContent='更新';
-    document.getElementById('cancelBtn').style.display='';
-    document.getElementById('form').scrollIntoView({behavior:'smooth'});
-  }
+  if(ed){ startEdit(state.items.find(i=>i.id==ed)); document.getElementById('form').scrollIntoView({behavior:'smooth'}); }
   if(del){
     if(e.target.dataset.confirm){ state.items = state.items.filter(i=>i.id!=del); state.deleted=(state.deleted||[]).concat(+del); state.done={}; save(); render(); toast('削除しました'); }
     else { e.target.dataset.confirm='1'; e.target.textContent='本当に削除'; e.target.style.color='var(--accent)';
