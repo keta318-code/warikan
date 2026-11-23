@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#b5532f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="割り勘">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>伊香保温泉旅行 割り勘精算</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f7f5f1;--card:#fff;--ink:#2b2a28;--sub:#6f6a63;--line:#e4dfd7;--accent:#b5532f;--accent-soft:#f6e6de;--ok:#2f7a55;--ok-soft:#e2f1e8;--warn:#9a6a00;--warn-soft:#fbf0d4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans JP",system-ui,sans-serif;font-size:15px;line-height:1.6}
+.wrap{max-width:760px;margin:0 auto;padding:24px 16px 60px}
+h1{font-size:22px;margin:0 0 2px}
+.lead{color:var(--sub);margin:0 0 20px;font-size:13px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+.badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px}
+.b-paid{background:var(--ok-soft);color:var(--ok)}
+.b-unpaid{background:var(--warn-soft);color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:12px;color:var(--sub);font-weight:500}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.memo{font-size:12px;color:var(--sub)}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:#fff;padding:6px 12px}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button.ghost{border:none;background:none;color:var(--sub);padding:4px 6px}
+button.ghost:hover{color:var(--accent)}
+.form{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.form label{display:flex;flex-direction:column;font-size:12px;color:var(--sub);gap:4px}
+.form input,.form select{font:inherit;font-size:14px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#fff}
+.form .full{grid-column:1/-1}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips label{flex-direction:row;align-items:center;gap:4px;background:var(--bg);padding:4px 10px;border-radius:99px;color:var(--ink);font-size:13px}
+.actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+.transfer{display:flex;align-items:center;gap:10px;padding:12px;border-radius:10px;background:var(--accent-soft);margin-bottom:8px}
+.transfer .who{font-weight:700}
+.transfer .arrow{color:var(--accent)}
+.transfer .amt{margin-left:auto;font-weight:700;font-size:18px;font-variant-numeric:tabular-nums}
+.transfer.done{background:var(--ok-soft);opacity:.75}
+.transfer.done .amt{text-decoration:line-through}
+.transfer input{width:18px;height:18px}
+.pos{color:var(--ok)} .neg{color:var(--accent)}
+.empty{color:var(--sub);font-size:13px;padding:8px 0}
+.foot{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.show{opacity:1}
+.note{font-size:12px;color:var(--sub);margin-top:8px}
+@media (max-width:560px){.form{grid-template-columns:1fr}.hide-sm{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>伊香保温泉旅行 割り勘精算</h1>
+  <p class="lead" style="padding-top:env(safe-area-inset-top)">2027年2月27日〜28日 ／ メンバー：遅塚・西原・柴田・田中（4人で均等割り）</p>
+
+  <section>
+    <h2>精算：誰が誰にいくら払うか <span class="badge b-paid">支払い済み分</span></h2>
+    <div id="transfers"></div>
+    <div class="foot" style="margin-top:10px">
+      <span class="note">送金回数が最少になるように計算しています。送金したらチェックを入れてください。</span>
+      <button class="primary" id="copyBtn">LINE用にコピー</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>支払い済み（立替あり） <span class="badge b-paid">既払い</span></h2>
+    <div id="paidTable"></div>
+  </section>
+
+  <section>
+    <h2>未払い <span class="badge b-unpaid">これから払う</span></h2>
+    <div id="unpaidTable"></div>
+  </section>
+
+  <section>
+    <h2>メンバー別の収支</h2>
+    <div id="balanceTable"></div>
+  </section>
+
+  <section>
+    <h2 id="formTitle">費用を追加</h2>
+    <form class="form" id="form">
+      <label class="full">項目<input id="fName" required placeholder="例：夕食代、ガソリン代"></label>
+      <label>金額（円）<input id="fAmt" type="number" min="1" step="1" inputmode="numeric" placeholder="未払いなら空欄（未定）でも可"></label>
+      <label>立て替えた人<select id="fPayer"></select></label>
+      <label class="full">割り勘する人
+        <span class="chips" id="fShare"></span>
+      </label>
+      <label class="full">メモ<input id="fMemo" placeholder="任意"></label>
+      <div class="actions full">
+        <button type="button" id="cancelBtn" style="display:none">キャンセル</button>
+        <button class="primary" type="submit" id="submitBtn">追加</button>
+      </div>
+    </form>
+    <p class="note">「立て替えた人」を「未払い（まだ誰も払っていない）」にすると未払いの一覧に入り、精算には含まれません。支払ったら編集して立て替えた人を選んでください。</p>
+  </section>
+
+  <div class="foot">
+    <span class="note">入力内容はこのブラウザに保存されます（他の人の画面には反映されません）。</span>
+    <button id="resetBtn">初期データに戻す</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const MEMBERS = ["遅塚","西原","柴田","田中"];
+const KEY = "ikaho-warikan-v1";
+const DEFAULT = {
+  items: [
+    {id:1,name:"ホテル代（岸権旅館 1泊2食・4名）",amount:97240,payer:"田中",share:[...MEMBERS],memo:"JTB領収証 No.JTBBP0011332758／入湯税は現地払い"},
+    {id:2,name:"レンタカー代（トヨタレンタカー 高崎駅東口店）",amount:26000,payer:"柴田",share:[...MEMBERS],memo:"C3クラス・スタッドレス・免責補償込"},
+    {id:3,name:"ガソリン代",amount:null,payer:null,share:[...MEMBERS],memo:"レンタカー返却時の給油分"},
+    {id:4,name:"入湯税",amount:null,payer:null,share:[...MEMBERS],memo:"岸権旅館で現地払い"}
+  ],
+  deleted:[],
+  done:{}
+};
+let state, editingId = null;
+function load(){
+  let st = null;
+  try{ const s = localStorage.getItem(KEY); if(s) st = JSON.parse(s);}catch(e){}
+  if(!st) return JSON.parse(JSON.stringify(DEFAULT));
+  st.deleted = st.deleted || [];
+  // 後から追加した初期項目を、保存済みデータにも反映（削除したものは除く）
+  DEFAULT.items.forEach(d=>{ if(!st.items.some(i=>i.id===d.id) && !st.deleted.includes(d.id)) st.items.push(JSON.parse(JSON.stringify(d))); });
+  return st;
+}
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){} }
+state = load();
+
+const yen = n => n==null ? "金額未定" : n.toLocaleString("ja-JP") + "円";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+// 1円単位の端数は、先頭のメンバーから1円ずつ多く負担
+function shares(item){
+  if(item.amount==null){ const o={}; item.share.forEach(m=>o[m]=null); return o; }
+  const n = item.share.length, base = Math.floor(item.amount / n), rem = item.amount - base*n;
+  const out = {}; item.share.forEach((m,i)=> out[m] = base + (i < rem ? 1 : 0)); return out;
+}
+
+function compute(){
+  const bal = {}, paid = {}, owe = {}, unpaidOwe = {};
+  MEMBERS.forEach(m => {bal[m]=0; paid[m]=0; owe[m]=0; unpaidOwe[m]=0;});
+  state.items.forEach(it => {
+    const sh = shares(it);
+    if(it.payer){ paid[it.payer] += it.amount; for(const m in sh){ owe[m] += sh[m]; } }
+    else { for(const m in sh){ unpaidOwe[m] += sh[m]||0; } }
+  });
+  MEMBERS.forEach(m => bal[m] = paid[m] - owe[m]);
+  // 最少送金：貸し・借りの大きい順に貪欲法で突き合わせ
+  const cred = MEMBERS.filter(m=>bal[m]>0).map(m=>({m,v:bal[m]})).sort((a,b)=>b.v-a.v);
+  const debt = MEMBERS.filter(m=>bal[m]<0).map(m=>({m,v:-bal[m]})).sort((a,b)=>b.v-a.v);
+  const tx = []; let i=0,j=0;
+  while(i<debt.length && j<cred.length){
+    const v = Math.min(debt[i].v, cred[j].v);
+    tx.push({from:debt[i].m,to:cred[j].m,amount:v});
+    debt[i].v -= v; cred[j].v -= v;
+    if(debt[i].v===0) i++; if(cred[j].v===0) j++;
+  }
+  return {bal,paid,owe,unpaidOwe,tx};
+}
+
+function itemRows(items, isPaid){
+  if(!items.length) return '<p class="empty">'+(isPaid?'支払い済みの費用はありません。':'未払いの費用はありません。')+'</p>';
+  let h = '<table><tr><th>項目</th>'+(isPaid?'<th>立替</th>':'')+'<th class="num">金額</th><th class="num">1人あたり</th><th></th></tr>';
+  let total = 0, tbd = 0;
+  items.forEach(it=>{
+    if(it.amount==null) tbd++; else total += it.amount;
+    const sh = shares(it), vals = Object.values(sh), per = it.amount==null ? '—' : Math.min(...vals)===Math.max(...vals) ? yen(vals[0]) : yen(Math.min(...vals))+'〜';
+    const who = it.share.length===MEMBERS.length ? '' : '（'+it.share.join('・')+'）';
+    h += `<tr><td>${esc(it.name)}${it.memo?`<div class="memo">${esc(it.memo)}</div>`:''}${who?`<div class="memo">割り勘：${esc(who)}</div>`:''}</td>`
+      + (isPaid?`<td>${esc(it.payer)}</td>`:'')
+      + `<td class="num">${yen(it.amount)}</td><td class="num">${per}</td>`
+      + `<td class="num"><button class="ghost" data-edit="${it.id}">編集</button><button class="ghost" data-del="${it.id}">削除</button></td></tr>`;
+  });
+  h += `<tr><th>合計</th>${isPaid?'<th></th>':''}<th class="num">${yen(total)}${tbd?`<div class="memo">＋未定${tbd}件</div>`:''}</th><th class="num">${yen(Math.round(total/MEMBERS.length))}</th><th></th></tr></table>`;
+  return h;
+}
+
+function render(){
+  const r = compute();
+  const paidItems = state.items.filter(i=>i.payer), unpaidItems = state.items.filter(i=>!i.payer);
+  document.getElementById('paidTable').innerHTML = itemRows(paidItems, true);
+  document.getElementById('unpaidTable').innerHTML = itemRows(unpaidItems, false)
+    + (unpaidItems.some(i=>i.amount!=null) ? '<p class="note">未払い分の1人あたり負担：'+MEMBERS.map(m=>`${m} ${yen(r.unpaidOwe[m])}`).join('　')+'</p>' : '');
+
+  const tEl = document.getElementById('transfers');
+  if(!r.tx.length){ tEl.innerHTML = '<p class="empty">精算が必要な送金はありません。</p>'; }
+  else tEl.innerHTML = r.tx.map(t=>{
+    const k = t.from+'>'+t.to+':'+t.amount, d = !!state.done[k];
+    return `<label class="transfer ${d?'done':''}"><input type="checkbox" data-done="${esc(k)}" ${d?'checked':''}>`
+      + `<span class="who">${t.from}</span><span class="arrow">→</span><span class="who">${t.to}</span><span class="amt">${yen(t.amount)}</span></label>`;
+  }).join('');
+
+  let b = '<table><tr><th>メンバー</th><th class="num">立て替えた額</th><th class="num">負担額</th><th class="num">差引</th><th class="num hide-sm">未払い分負担</th></tr>';
+  MEMBERS.forEach(m=>{
+    const v = r.bal[m];
+    b += `<tr><td>${m}</td><td class="num">${yen(r.paid[m])}</td><td class="num">${yen(r.owe[m])}</td>`
+      + `<td class="num ${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${yen(v)}</td><td class="num hide-sm">${yen(r.unpaidOwe[m])}</td></tr>`;
+  });
+  b += '</table><p class="note">差引がプラスの人は受け取る側、マイナスの人は支払う側です。</p>';
+  document.getElementById('balanceTable').innerHTML = b;
+}
+
+// フォーム
+const fPayer = document.getElementById('fPayer'), fShare = document.getElementById('fShare');
+fPayer.innerHTML = '<option value="">未払い（まだ誰も払っていない）</option>' + MEMBERS.map(m=>`<option>${m}</option>`).join('');
+fShare.innerHTML = MEMBERS.map(m=>`<label><input type="checkbox" value="${m}" checked>${m}</label>`).join('');
+function resetForm(){
+  editingId = null; document.getElementById('form').reset();
+  fShare.querySelectorAll('input').forEach(c=>c.checked=true);
+  document.getElementById('formTitle').textContent='費用を追加';
+  document.getElementById('submitBtn').textContent='追加';
+  document.getElementById('cancelBtn').style.display='none';
+}
+document.getElementById('form').addEventListener('submit', e=>{
+  e.preventDefault();
+  const share = [...fShare.querySelectorAll('input:checked')].map(c=>c.value);
+  if(!share.length){ toast('割り勘する人を1人以上選んでください'); return; }
+  const av = document.getElementById('fAmt').value.trim();
+  const it = {name:document.getElementById('fName').value.trim(), amount: av==='' ? null : Math.round(+av),
+    payer:fPayer.value || null, share, memo:document.getElementById('fMemo').value.trim()};
+  if(!it.name) return;
+  if(it.amount!=null && !(it.amount>0)){ toast('金額は1円以上で入力してください'); return; }
+  if(it.payer && it.amount==null){ toast('支払い済みにするには金額を入力してください'); return; }
+  if(editingId!=null){ Object.assign(state.items.find(i=>i.id===editingId), it); toast('更新しました'); }
+  else { it.id = Date.now(); state.items.push(it); toast('追加しました'); }
+  state.done = {}; save(); resetForm(); render();
+});
+document.getElementById('cancelBtn').onclick = resetForm;
+document.addEventListener('click', e=>{
+  const ed = e.target.dataset.edit, del = e.target.dataset.del;
+  if(ed){
+    const it = state.items.find(i=>i.id==ed); editingId = it.id;
+    document.getElementById('fName').value = it.name; document.getElementById('fAmt').value = it.amount ?? '';
+    fPayer.value = it.payer || ''; document.getElementById('fMemo').value = it.memo || '';
+    fShare.querySelectorAll('input').forEach(c=>c.checked = it.share.includes(c.value));
+    document.getElementById('formTitle').textContent='費用を編集';
+    document.getElementById('submitBtn').textContent='更新';
+    document.getElementById('cancelBtn').style.display='';
+    document.getElementById('form').scrollIntoView({behavior:'smooth'});
+  }
+  if(del){
+    if(e.target.dataset.confirm){ state.items = state.items.filter(i=>i.id!=del); state.deleted=(state.deleted||[]).concat(+del); state.done={}; save(); render(); toast('削除しました'); }
+    else { e.target.dataset.confirm='1'; e.target.textContent='本当に削除'; e.target.style.color='var(--accent)';
+      setTimeout(()=>{ if(e.target.isConnected){ delete e.target.dataset.confirm; e.target.textContent='削除'; e.target.style.color=''; } },3000); }
+  }
+});
+document.addEventListener('change', e=>{
+  const k = e.target.dataset.done; if(k===undefined) return;
+  if(e.target.checked) state.done[k]=true; else delete state.done[k]; save(); render();
+});
+document.getElementById('copyBtn').onclick = async ()=>{
+  const r = compute();
+  const lines = ['【伊香保温泉旅行 精算】'];
+  state.items.filter(i=>i.payer).forEach(i=>lines.push(`・${i.name}：${yen(i.amount)}（${i.payer}立替）`));
+  lines.push('', '▼送金');
+  r.tx.forEach(t=>lines.push(`${t.from} → ${t.to}：${yen(t.amount)}`));
+  const un = state.items.filter(i=>!i.payer);
+  if(un.length){ lines.push('', '▼未払い（これから）'); un.forEach(i=>lines.push(`・${i.name}：${yen(i.amount)}`)); }
+  try{ await navigator.clipboard.writeText(lines.join('\n')); toast('コピーしました'); }catch(err){ toast('コピーできませんでした'); }
+};
+let resetArmed=false;
+document.getElementById('resetBtn').onclick = e=>{
+  if(!resetArmed){ resetArmed=true; e.target.textContent='もう一度押すと初期化'; setTimeout(()=>{resetArmed=false;e.target.textContent='初期データに戻す';},3000); return; }
+  state = JSON.parse(JSON.stringify(DEFAULT)); save(); resetForm(); render(); resetArmed=false; e.target.textContent='初期データに戻す'; toast('初期データに戻しました');
+};
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),1800); }
+render();
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
+</script>
+</body>
+</html>
