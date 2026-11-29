@@ -65,6 +65,13 @@ button.ghost:hover{color:var(--accent)}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}
 .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
 .need{outline:2px solid var(--accent);outline-offset:1px}
+.modal{position:fixed;inset:0;background:rgba(30,25,20,.45);display:none;align-items:flex-end;justify-content:center;z-index:10}
+.modal.show{display:flex}
+.sheet{background:var(--card);width:100%;max-width:760px;max-height:88vh;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+.sheet h3{margin:0;font-size:16px}
+.sheet textarea{flex:1;min-height:50vh;width:100%;font:inherit;font-size:13px;line-height:1.7;border:1px solid var(--line);border-radius:8px;padding:10px;resize:none;background:var(--bg);color:var(--ink)}
+.sheet .actions{margin-top:0}
+@media (min-width:700px){.modal{align-items:center}.sheet{border-radius:16px}}
 </style>
 </head>
 <body>
@@ -77,7 +84,10 @@ button.ghost:hover{color:var(--accent)}
     <div id="transfers"></div>
     <div class="foot" style="margin-top:10px">
       <span class="note">送金回数が最少になるように計算しています。送金したらチェックを入れてください。</span>
-      <button class="primary" id="copyBtn">LINE用にコピー</button>
+      <span style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="copyBtn">送金一覧をコピー</button>
+        <button class="primary" id="reportBtn">内訳書を作成（LINE用）</button>
+      </span>
     </div>
   </section>
 
@@ -132,6 +142,16 @@ button.ghost:hover{color:var(--accent)}
   <div class="foot">
     <span class="note">入力内容はこのブラウザに保存されます（他の人の画面には反映されません）。</span>
     <button id="resetBtn">初期データに戻す</button>
+  </div>
+</div>
+<div class="modal" id="reportModal">
+  <div class="sheet">
+    <h3>精算内訳書（LINEに貼り付けできます）</h3>
+    <textarea id="reportText" readonly></textarea>
+    <div class="actions">
+      <button id="reportClose">閉じる</button>
+      <button class="primary" id="reportCopy">コピーする</button>
+    </div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -380,6 +400,73 @@ document.getElementById('copyBtn').onclick = async ()=>{
   const un = state.items.filter(i=>!i.payer);
   if(un.length){ lines.push('', '▼未払い（これから）'); un.forEach(i=>lines.push(`・${i.name}：${yen(i.amount)}`)); }
   try{ await navigator.clipboard.writeText(lines.join('\n')); toast('コピーしました'); }catch(err){ toast('コピーできませんでした'); }
+};
+// ===== 精算内訳書 =====
+const circled = n => n<=20 ? String.fromCharCode(0x2460+n-1) : `(${n})`;
+const shortName = n => n.replace(/（[^）]*）|\([^)]*\)/g,'').trim() || n;
+function buildReport(){
+  const r = compute();
+  const paidItems = state.items.filter(i=>i.payer), unpaid = state.items.filter(i=>!i.payer);
+  const d = new Date(), today = `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}`;
+  const L = [];
+  L.push('【伊香保温泉旅行 精算内訳書】');
+  L.push(`2027/02/27〜28 ／ ${MEMBERS.length}人（${MEMBERS.join('・')}）`);
+  L.push(`作成日：${today}`);
+
+  L.push('', '■ 費用の明細（支払い済み）');
+  let total = 0;
+  if(!paidItems.length) L.push('（なし）');
+  paidItems.forEach((it,k)=>{
+    total += it.amount;
+    const sh = shares(it), vals = Object.values(sh);
+    L.push(`${circled(k+1)} ${it.name}`);
+    L.push(`　${yen(it.amount)} ／ 立替：${it.payer}`);
+    if(Math.min(...vals)===Math.max(...vals)) L.push(`　割り勘：${it.share.length}人 × ${yen(vals[0])}${it.share.length<MEMBERS.length?`（${it.share.join('・')}）`:''}`);
+    else L.push('　割り勘：' + it.share.map(m=>`${m} ${yen(sh[m])}`).join('、') + '（端数調整）');
+    if(it.memo) L.push(`　メモ：${it.memo}`);
+  });
+  if(paidItems.length) L.push(`　支払い済み合計：${yen(total)}`);
+
+  L.push('', '■ 1人あたりの負担額');
+  MEMBERS.forEach(m=>{
+    const parts = paidItems.filter(it=>it.share.includes(m)).map(it=>`${shortName(it.name)} ${shares(it)[m].toLocaleString('ja-JP')}`);
+    L.push(`${m}：${yen(r.owe[m])}` + (parts.length ? `（${parts.join('＋')}）` : ''));
+  });
+
+  L.push('', '■ 立替額と差引');
+  MEMBERS.forEach(m=>{
+    const v = r.bal[m], sign = v>0?'＋':v<0?'−':'±';
+    const tag = v>0?'受け取り':v<0?'支払い':'精算なし';
+    L.push(`${m}：立替 ${yen(r.paid[m])} − 負担 ${yen(r.owe[m])} ＝ ${sign}${yen(Math.abs(v))}（${tag}）`);
+  });
+
+  L.push('', '■ 送金（これで精算完了）');
+  if(!r.tx.length) L.push('（送金は不要です）');
+  r.tx.forEach(t=>{
+    const done = state.done[t.from+'>'+t.to+':'+t.amount];
+    L.push(`${t.from} → ${t.to}：${yen(t.amount)}${done?'　✅送金済み':''}`);
+  });
+
+  if(unpaid.length){
+    L.push('', '■ 未払い（まだ精算に含めていません）');
+    unpaid.forEach(it=>L.push(`・${it.name}：${yen(it.amount)}`));
+  }
+  return L.join('\n');
+}
+async function copyText(text){
+  try{ await navigator.clipboard.writeText(text); return true; }
+  catch(e){
+    try{ const ta=document.getElementById('reportText'); ta.removeAttribute('readonly'); ta.select(); ta.setSelectionRange(0,text.length);
+      const ok=document.execCommand('copy'); ta.setAttribute('readonly',''); return ok; }catch(e2){ return false; }
+  }
+}
+const modal = document.getElementById('reportModal');
+document.getElementById('reportBtn').onclick = ()=>{ document.getElementById('reportText').value = buildReport(); modal.classList.add('show'); };
+document.getElementById('reportClose').onclick = ()=>modal.classList.remove('show');
+modal.addEventListener('click', e=>{ if(e.target===modal) modal.classList.remove('show'); });
+document.getElementById('reportCopy').onclick = async ()=>{
+  const ok = await copyText(document.getElementById('reportText').value);
+  toast(ok ? 'コピーしました。LINEに貼り付けてください' : 'コピーできませんでした。文字を長押しして選択・コピーしてください');
 };
 let resetArmed=false;
 document.getElementById('resetBtn').onclick = e=>{
