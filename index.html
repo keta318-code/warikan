@@ -413,19 +413,20 @@ function buildReport(){
   L.push(`2027/02/27〜28 ／ ${MEMBERS.length}人（${MEMBERS.join('・')}）`);
   L.push(`作成日：${today}`);
 
-  L.push('', '■ 費用の明細（支払い済み）');
+  L.push('', '■ 費用の明細');
   let total = 0;
   if(!paidItems.length) L.push('（なし）');
   paidItems.forEach((it,k)=>{
     total += it.amount;
-    const sh = shares(it), vals = Object.values(sh);
-    L.push(`${circled(k+1)} ${it.name}`);
-    L.push(`　${yen(it.amount)} ／ 立替：${it.payer}`);
-    if(Math.min(...vals)===Math.max(...vals)) L.push(`　割り勘：${it.share.length}人 × ${yen(vals[0])}${it.share.length<MEMBERS.length?`（${it.share.join('・')}）`:''}`);
-    else L.push('　割り勘：' + it.share.map(m=>`${m} ${yen(sh[m])}`).join('、') + '（端数調整）');
-    if(it.memo) L.push(`　メモ：${it.memo}`);
+    const vals = Object.values(shares(it));
+    const per = Math.min(...vals)===Math.max(...vals) ? `1人 ${yen(vals[0])}` : `1人 約${yen(Math.round(it.amount/it.share.length))}`;
+    const who = it.share.length<MEMBERS.length ? `・${it.share.join('・')}で割り勘` : '';
+    L.push(`${circled(k+1)} ${shortName(it.name)}：${yen(it.amount)}（${per}${who}）`);
   });
-  if(paidItems.length) L.push(`　支払い済み合計：${yen(total)}`);
+  if(paidItems.length){
+    const owes = MEMBERS.map(m=>r.owe[m]), even = Math.min(...owes)===Math.max(...owes);
+    L.push(`合計：${yen(total)}${even?`（1人 ${yen(owes[0])}）`:''}`);
+  }
 
   L.push('', '■ 1人あたりの負担額');
   MEMBERS.forEach(m=>{

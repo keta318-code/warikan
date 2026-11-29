@@ -1,5 +1,5 @@
 // 更新したら CACHE の番号を上げると、スマホ側も新しい版に切り替わります
-const CACHE = 'warikan-v3';
+const CACHE = 'warikan-v4';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './icon-180.png', './receipt.js'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
